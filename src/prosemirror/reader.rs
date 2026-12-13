@@ -129,6 +129,17 @@ fn convert_nodes(nodes: &[Value], indent: usize) -> String {
                     output.push(String::new());
                 }
             }
+            // Preserve readable blocks inside Docmost-specific containers such
+            // as callouts and columns, even when Markdown has no equivalent.
+            _ if !children(node).is_empty() => {
+                let nested = convert_nodes(children(node), indent);
+                output.push(if nested.is_empty() {
+                    extract_text(children(node))
+                } else {
+                    nested
+                });
+                output.push(String::new());
+            }
             _ => {}
         }
     }
@@ -297,7 +308,7 @@ fn convert_table(table_node: &Value) -> String {
                         .split_whitespace()
                         .collect::<Vec<_>>()
                         .join(" ");
-                    cells.push(cell_text);
+                    cells.push(cell_text.replace('|', "\\\\|"));
                 }
                 _ => {}
             }

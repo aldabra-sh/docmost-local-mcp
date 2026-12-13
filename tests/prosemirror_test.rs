@@ -861,3 +861,23 @@ fn mention_label_with_bracket_falls_back_to_plain_at() {
         "must not emit broken mention markdown: {md}"
     );
 }
+
+#[test]
+fn preserves_text_inside_docmost_containers() {
+    let inner = markdown_to_prosemirror("Read **this**");
+    let doc = json!({"type":"doc","content":[{"type":"callout","content":inner["content"]}]});
+    assert_eq!(prosemirror_to_markdown(&doc), "Read **this**");
+}
+
+#[test]
+fn mixed_images_and_empty_cells_generate_block_content() {
+    let doc = markdown_to_prosemirror("Before ![alt](https://example.org/a.png) after");
+    assert_eq!(doc["content"][1]["type"], "image");
+    let text = prosemirror_to_markdown(&doc);
+    assert!(text.contains("Before") && text.contains("![alt]") && text.contains("after"));
+    let table = markdown_to_prosemirror("| a | b |\n|---|---|\n| x | |");
+    assert_eq!(
+        table["content"][0]["content"][1]["content"][1]["content"][0]["type"],
+        "paragraph"
+    );
+}

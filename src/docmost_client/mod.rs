@@ -42,7 +42,9 @@ pub struct CursorListResult<T> {
     pub items: Option<Vec<T>>,
 }
 
+mod pagination;
 mod writes;
+use pagination::Batch;
 
 impl DocmostClient {
     pub fn new(auth_manager: AuthManager) -> Self {
@@ -84,14 +86,7 @@ impl DocmostClient {
     }
 
     pub async fn list_spaces(&self) -> Result<Vec<DocmostSpace>> {
-        let result = self
-            .request::<ListResult<DocmostSpace>>(
-                "/api/spaces",
-                serde_json::json!({ "page": 1, "limit": 100 }),
-                true,
-            )
-            .await?;
-        Ok(normalize_list_result(Some(result)))
+        self.all_items("/api/spaces", serde_json::json!({})).await
     }
 
     pub async fn search_docs(
@@ -99,15 +94,26 @@ impl DocmostClient {
         query: &str,
         space_id: Option<&str>,
     ) -> Result<Vec<DocmostSearchResult>> {
+        self.search_window(query, space_id, None, None).await
+    }
+
+    pub(crate) async fn search_window(
+        &self,
+        query: &str,
+        space_id: Option<&str>,
+        limit: Option<u32>,
+        offset: Option<u32>,
+    ) -> Result<Vec<DocmostSearchResult>> {
         let mut payload = serde_json::json!({ "query": query });
         if let Some(space_id) = space_id {
             payload["spaceId"] = Value::String(space_id.to_string());
         }
 
-        let result = self
-            .request::<ListResult<DocmostSearchResult>>("/api/search", payload, true)
-            .await?;
-        Ok(normalize_list_result(Some(result)))
+        if let Some(offset) = offset {
+            anyhow::ensure!(offset <= 200, "offset must be between 0 and 200");
+            payload["offset"] = Value::from(offset);
+        }
+        Ok(self.batch("/api/search", payload, limit, None).await?.items)
     }
 
     pub async fn get_space(&self, space_id: &str) -> Result<DocmostSpaceWithMembership> {
@@ -120,12 +126,17 @@ impl DocmostClient {
     }
 
     pub async fn get_page(&self, slug_id: &str) -> Result<Option<DocmostPage>> {
-        self.request(
-            "/api/pages/info",
-            serde_json::json!({ "pageId": slug_id }),
-            true,
-        )
-        .await
+        let response = self
+            .send_json(
+                "/api/pages/info",
+                serde_json::json!({ "pageId": slug_id }),
+                true,
+            )
+            .await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        parse_response(response).await.map(Some)
     }
 
     pub async fn list_pages(
@@ -134,18 +145,18 @@ impl DocmostClient {
         limit: Option<u32>,
         cursor: Option<&str>,
     ) -> Result<Vec<DocmostPageListItem>> {
-        let mut payload = serde_json::json!({ "spaceId": space_id });
-        if let Some(limit) = limit {
-            payload["limit"] = Value::from(limit);
-        }
-        if let Some(cursor) = cursor {
-            payload["cursor"] = Value::String(cursor.to_string());
-        }
+        Ok(self.list_pages_batch(space_id, limit, cursor).await?.items)
+    }
 
-        let result = self
-            .request::<CursorListResult<DocmostPageListItem>>("/api/pages/recent", payload, true)
-            .await?;
-        Ok(normalize_cursor_list_result(result))
+    pub(crate) async fn list_pages_batch(
+        &self,
+        space_id: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<Batch<DocmostPageListItem>> {
+        let payload = serde_json::json!({ "spaceId": space_id });
+        self.batch("/api/pages/recent", payload, limit, cursor)
+            .await
     }
 
     pub async fn list_child_pages(
@@ -154,22 +165,21 @@ impl DocmostClient {
         limit: Option<u32>,
         cursor: Option<&str>,
     ) -> Result<Vec<DocmostPageListItem>> {
-        let mut payload = serde_json::json!({ "pageId": page_id });
-        if let Some(limit) = limit {
-            payload["limit"] = Value::from(limit);
-        }
-        if let Some(cursor) = cursor {
-            payload["cursor"] = Value::String(cursor.to_string());
-        }
+        Ok(self
+            .list_child_pages_batch(page_id, limit, cursor)
+            .await?
+            .items)
+    }
 
-        let result = self
-            .request::<CursorListResult<DocmostPageListItem>>(
-                "/api/pages/sidebar-pages",
-                payload,
-                true,
-            )
-            .await?;
-        Ok(normalize_cursor_list_result(result))
+    pub(crate) async fn list_child_pages_batch(
+        &self,
+        page_id: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<Batch<DocmostPageListItem>> {
+        let payload = serde_json::json!({ "pageId": page_id });
+        self.batch("/api/pages/sidebar-pages", payload, limit, cursor)
+            .await
     }
 
     pub async fn get_comments(
@@ -178,18 +188,17 @@ impl DocmostClient {
         limit: Option<u32>,
         cursor: Option<&str>,
     ) -> Result<Vec<DocmostComment>> {
-        let mut payload = serde_json::json!({ "pageId": page_id });
-        if let Some(limit) = limit {
-            payload["limit"] = Value::from(limit);
-        }
-        if let Some(cursor) = cursor {
-            payload["cursor"] = Value::String(cursor.to_string());
-        }
+        Ok(self.get_comments_batch(page_id, limit, cursor).await?.items)
+    }
 
-        let result = self
-            .request::<CursorListResult<DocmostComment>>("/api/comments", payload, true)
-            .await?;
-        Ok(normalize_cursor_list_result(result))
+    pub(crate) async fn get_comments_batch(
+        &self,
+        page_id: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<Batch<DocmostComment>> {
+        let payload = serde_json::json!({ "pageId": page_id });
+        self.batch("/api/comments", payload, limit, cursor).await
     }
 
     pub async fn list_workspace_members(
@@ -199,24 +208,28 @@ impl DocmostClient {
         query: Option<&str>,
         admin_view: Option<bool>,
     ) -> Result<Vec<DocmostUser>> {
+        Ok(self
+            .list_workspace_members_batch(limit, cursor, query, admin_view)
+            .await?
+            .items)
+    }
+
+    pub(crate) async fn list_workspace_members_batch(
+        &self,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+        query: Option<&str>,
+        admin_view: Option<bool>,
+    ) -> Result<Batch<DocmostUser>> {
         let mut payload = serde_json::json!({});
-        if let Some(limit) = limit {
-            payload["limit"] = Value::from(limit);
-        }
-        if let Some(cursor) = cursor {
-            payload["cursor"] = Value::String(cursor.to_string());
-        }
         if let Some(query) = query {
             payload["query"] = Value::String(query.to_string());
         }
         if let Some(admin_view) = admin_view {
             payload["adminView"] = Value::Bool(admin_view);
         }
-
-        let result = self
-            .request::<CursorListResult<DocmostUser>>("/api/workspace/members", payload, true)
-            .await?;
-        Ok(normalize_cursor_list_result(result))
+        self.batch("/api/workspace/members", payload, limit, cursor)
+            .await
     }
 
     pub async fn get_current_user(&self) -> Result<DocmostCurrentUserResponse> {
@@ -241,7 +254,6 @@ impl DocmostClient {
                 Some(&serde_json::json!({
                     "endpoint": endpoint,
                     "baseUrl": session.base_url,
-                    "payload": payload,
                     "retryOnUnauthorized": retry_on_unauthorized
                 })),
             );

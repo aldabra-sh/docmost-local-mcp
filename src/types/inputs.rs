@@ -14,6 +14,12 @@ pub struct SearchDocsInput {
     #[serde(default)]
     #[schemars(description = "Optional Docmost space ID to scope the search.")]
     pub space_id: Option<String>,
+    /// Number of matches to return (1–100, default 5).
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: Option<u32>,
+    /// Number of ranked matches to skip (0–200).
+    #[schemars(range(max = 200))]
+    pub offset: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -34,6 +40,7 @@ pub struct ListPagesInput {
     pub space_id: String,
     #[serde(default)]
     #[schemars(description = "Optional number of pages to return.")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<u32>,
     #[serde(default)]
     #[schemars(description = "Optional cursor returned by a previous list call.")]
@@ -46,6 +53,7 @@ pub struct ListChildPagesInput {
     pub page_id: String,
     #[serde(default)]
     #[schemars(description = "Optional number of child pages to return.")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<u32>,
     #[serde(default)]
     #[schemars(description = "Optional cursor returned by a previous list call.")]
@@ -58,6 +66,7 @@ pub struct GetCommentsInput {
     pub page_id: String,
     #[serde(default)]
     #[schemars(description = "Optional number of comments to return.")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<u32>,
     #[serde(default)]
     #[schemars(description = "Optional cursor returned by a previous list call.")]
@@ -135,6 +144,7 @@ pub struct MovePageToSpaceInput {
 pub struct ListWorkspaceMembersInput {
     #[serde(default)]
     #[schemars(description = "Optional number of members to return.")]
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<u32>,
     #[serde(default)]
     #[schemars(description = "Optional cursor returned by a previous list call.")]

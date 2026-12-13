@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 
-use super::{CursorListResult, normalize_cursor_list_result};
+use crate::prosemirror::write_document;
 use crate::{
     debug::debug_log,
     position::generate_jittered_key_between,
@@ -12,17 +12,8 @@ use crate::{
 /// methods to keep each file within the size limit; all share `DocmostClient`'s
 /// private request plumbing (accessible from this child module).
 impl super::DocmostClient {
-    /// Create a Docmost page.
-    ///
-    /// When `markdown` body content is supplied it is routed through the **import**
-    /// endpoint (`POST /api/pages/import`), which is the only mechanism that actually
-    /// persists page body content — including the Yjs `ydoc` the editor reads from —
-    /// across Docmost versions (the JSON `create`/`update` `content` field is silently
-    /// dropped on older servers such as v0.25.x). Title-only pages use the plain create
-    /// endpoint.
-    ///
-    /// `parent_page_id` is honored only for title-only pages: the import endpoint always
-    /// creates the page at the space root and exposes no parent parameter on v0.25.x.
+    /// Docmost 0.70+ creates a body and parent together. Older servers only
+    /// persist a body via multipart import, which always creates at the root.
     pub async fn create_page(
         &self,
         space_id: &str,
@@ -30,9 +21,10 @@ impl super::DocmostClient {
         markdown: Option<&str>,
         parent_page_id: Option<&str>,
     ) -> Result<DocmostPage> {
-        if let Some(markdown) = markdown.filter(|markdown| !markdown.trim().is_empty()) {
-            // Docmost's importer takes the first level-1 heading as the page title and
-            // strips it from the body, so prepend `# {title}` to set the title exactly.
+        let body = markdown.filter(|markdown| !markdown.trim().is_empty());
+        if let Some(markdown) = body
+            && !self.capabilities().await.rest_page_body_update
+        {
             let document = format!("# {title}\n\n{markdown}");
             return self.import_markdown_page(space_id, &document).await;
         }
@@ -41,6 +33,10 @@ impl super::DocmostClient {
             "spaceId": space_id,
             "title": title,
         });
+        if let Some(markdown) = body {
+            payload["content"] = write_document(markdown)?;
+            payload["format"] = serde_json::json!("json");
+        }
         if let Some(parent_page_id) = parent_page_id {
             payload["parentPageId"] = Value::String(parent_page_id.to_string());
         }
@@ -196,9 +192,15 @@ impl super::DocmostClient {
         }
         self.request_discard("/api/pages/move", payload).await?;
 
-        self.get_page(page_id)
+        let moved = self
+            .get_page(page_id)
             .await?
-            .ok_or_else(|| anyhow!("Page {page_id} not found after move"))
+            .ok_or_else(|| anyhow!("Page {page_id} not found after move"))?;
+        anyhow::ensure!(
+            moved.parent_page_id == parent_uuid,
+            "Move submitted, but Docmost returned a different parent for page {page_id}"
+        );
+        Ok(moved)
     }
 
     /// The greatest existing `position` among the target parent's children (or the space's
@@ -210,18 +212,13 @@ impl super::DocmostClient {
         parent_page_id: Option<&str>,
         exclude_id: Option<&str>,
     ) -> Result<Option<String>> {
-        // sidebar-pages is cursor-paginated ascending by position (default 20, max 100).
-        // Request the max page size so `.max()` sees the true last sibling; parents with
-        // more than 100 direct children would still under-read (rare, and only affects the
-        // ordering of the appended page, never correctness of the move itself).
-        let mut payload = serde_json::json!({ "spaceId": space_id, "limit": 100 });
+        let mut payload = serde_json::json!({ "spaceId": space_id });
         if let Some(parent_page_id) = parent_page_id {
             payload["pageId"] = Value::String(parent_page_id.to_string());
         }
-        let result: CursorListResult<DocmostPageListItem> = self
-            .request("/api/pages/sidebar-pages", payload, true)
-            .await?;
-        Ok(normalize_cursor_list_result(result)
+        Ok(self
+            .all_items::<DocmostPageListItem>("/api/pages/sidebar-pages", payload)
+            .await?
             .into_iter()
             .filter(|p| Some(p.id.as_str()) != exclude_id)
             .filter_map(|p| p.position)

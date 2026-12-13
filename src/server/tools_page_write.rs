@@ -6,7 +6,7 @@
 use rmcp::{handler::server::wrapper::Parameters, model::ErrorData, tool, tool_router};
 
 use crate::{
-    prosemirror::markdown_to_prosemirror,
+    prosemirror::write_document,
     server::{
         DocmostMcpServer, internal_error,
         render::{format_created_page, format_updated_page},
@@ -31,9 +31,6 @@ impl DocmostMcpServer {
         &self,
         Parameters(input): Parameters<CreatePageInput>,
     ) -> Result<String, ErrorData> {
-        // Markdown body is sent verbatim: the client routes it through Docmost's import
-        // endpoint, which converts Markdown -> ProseMirror server-side and persists the
-        // body (incl. the Yjs ydoc the editor reads from) on every Docmost version.
         let page = self
             .client
             .create_page(
@@ -46,18 +43,9 @@ impl DocmostMcpServer {
             .map_err(internal_error)?;
 
         let mut output = format_created_page(&page, &input.title);
-        // Be honest: a page created WITH a body goes through the import endpoint, which has
-        // no parent parameter, so `parent_page_id` is silently ignored and the page lands
-        // at the space root. Say so rather than report a plain success.
-        let has_body = input
-            .markdown
-            .as_deref()
-            .is_some_and(|m| !m.trim().is_empty());
-        if has_body && input.parent_page_id.is_some() {
+        if input.parent_page_id.is_some() && page.parent_page_id.is_none() {
             output.push_str(
-                "\n\nNote: this page was created at the space root — parent_page_id is not \
-                 applied when a Markdown body is provided (Docmost's import path has no parent \
-                 parameter). Use move_page afterwards to nest it under a parent.",
+                "\n\nNote: Docmost returned no parent for this page. Older servers import Markdown at the space root. Check the location and use move_page to nest it if necessary.",
             );
         }
         Ok(output)
@@ -82,8 +70,16 @@ impl DocmostMcpServer {
             .markdown
             .as_deref()
             .filter(|markdown| !markdown.trim().is_empty())
-            .map(markdown_to_prosemirror);
+            .map(write_document)
+            .transpose()
+            .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
         let has_body = content.is_some();
+        if input.title.is_none() && !has_body {
+            return Err(ErrorData::invalid_params(
+                "Supply a title or nonempty Markdown body.",
+                None,
+            ));
+        }
         let page = self
             .client
             .update_page(&input.page_id, input.title.as_deref(), content.as_ref())
@@ -104,10 +100,8 @@ impl DocmostMcpServer {
     /// A caveat string for `update_page` when a body was sent but this server may not apply
     /// it over REST. `None` when the server supports REST body updates (no caveat needed).
     async fn body_update_note(&self) -> Option<String> {
-        if self.client.capabilities().await.rest_page_body_update {
-            return None;
-        }
         Some(match self.client.server_version().await {
+            Some(version) if version >= crate::version::REST_PAGE_BODY_UPDATE_MIN => return None,
             Some(version) => format!(
                 "Note: this Docmost server (v{version}) does not apply page-body edits over \
                  REST — the body was NOT changed (page bodies are edited through the \

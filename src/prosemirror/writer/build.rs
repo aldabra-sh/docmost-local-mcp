@@ -270,16 +270,22 @@ impl DocBuilder {
         if frame.content.is_empty() {
             return;
         }
-        // CommonMark wraps a top-level image in a paragraph; hoist it to a block image.
-        let all_images = frame
-            .content
-            .iter()
-            .all(|child| child.get("type").and_then(Value::as_str) == Some("image"));
-        if all_images {
-            for image in std::mem::take(&mut frame.content) {
-                self.append_to_top(image);
+        // Docmost images are block nodes, including images mixed with text.
+        // Split the paragraph around each image without losing adjacent text.
+        let mut run = Vec::new();
+        for child in std::mem::take(&mut frame.content) {
+            if child["type"] == "image" {
+                if !run.is_empty() {
+                    self.append_to_top(json!({"type":"paragraph","content":run}));
+                    run.clear();
+                }
+                self.append_to_top(child);
+            } else {
+                run.push(child);
             }
-        } else {
+        }
+        if !run.is_empty() {
+            frame.content = run;
             self.append_to_top(frame.into_value());
         }
     }
@@ -309,7 +315,15 @@ impl DocBuilder {
         if self.stack.len() <= 1 {
             return;
         }
-        let frame = self.stack.pop().unwrap();
+        let mut frame = self.stack.pop().unwrap();
+        if frame.content.is_empty()
+            && matches!(
+                frame.node_type.as_str(),
+                "tableCell" | "tableHeader" | "listItem" | "taskItem"
+            )
+        {
+            frame.content.push(json!({"type":"paragraph","content":[]}));
+        }
         self.append_to_top(frame.into_value());
     }
 

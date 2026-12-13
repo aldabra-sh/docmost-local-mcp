@@ -23,6 +23,7 @@ struct Captured {
     bodies: Arc<Mutex<Vec<(String, Value)>>>,
     /// When set, the sidebar endpoint returns no siblings.
     empty_siblings: Arc<AtomicBool>,
+    more_siblings: Arc<AtomicBool>,
 }
 
 const MOVED_PAGE_ID: &str = "page-1";
@@ -92,15 +93,30 @@ async fn info_route(State(state): State<Captured>, Json(body): Json<Value>) -> J
         requested
     }
     .to_string();
+    let parent = state
+        .bodies
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(name, value)| name == "move" && value["pageId"] == requested)
+        .map(|(_, value)| value["parentPageId"].clone());
     record(&state, "info", body);
     Json(json!({
-        "data": { "id": id, "slugId": "slug-1", "title": "Doc", "spaceId": "space-1", "parentPageId": null },
+        "data": { "id": id, "slugId": "slug-1", "title": "Doc", "spaceId": "space-1", "parentPageId": parent },
         "success": true, "status": 200
     }))
 }
 
 async fn sidebar_route(State(state): State<Captured>, Json(body): Json<Value>) -> Json<Value> {
+    let second = body["cursor"] == "next";
     record(&state, "sidebar", body);
+    if state.more_siblings.load(Ordering::SeqCst) {
+        if second {
+            return Json(json!({"data":{"items":[{"id":"last","slugId":"end","position":"a9"}]}}));
+        }
+        return Json(json!({"data":{"items":[],"meta":{"nextCursor":"next"}}}));
+    }
     let items = if state.empty_siblings.load(Ordering::SeqCst) {
         json!([])
     } else {
@@ -413,5 +429,16 @@ async fn update_comment_sends_comment_id_and_stringified_content() -> Result<()>
     assert!(body["content"].is_string());
     let parsed: Value = serde_json::from_str(body["content"].as_str().unwrap())?;
     assert_eq!(parsed["type"], json!("doc"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn move_follows_sidebar_cursor_even_after_an_empty_visible_batch() -> Result<()> {
+    let temp = TempDir::new()?;
+    let (client, state) = spawn(&temp).await?;
+    state.more_siblings.store(true, Ordering::SeqCst);
+    client.move_page(MOVED_PAGE_ID, None).await?;
+    assert_eq!(last(&state, "sidebar")["cursor"], "next");
+    assert!(last(&state, "move")["position"].as_str().unwrap() > "a9");
     Ok(())
 }

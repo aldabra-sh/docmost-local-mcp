@@ -8,7 +8,7 @@
 use rmcp::{handler::server::wrapper::Parameters, model::ErrorData, tool, tool_router};
 
 use crate::{
-    prosemirror::markdown_to_prosemirror,
+    prosemirror::write_document,
     server::{DocmostMcpServer, internal_error, render::format_optional_id},
     types::{
         CopyPageToSpaceInput, CreateCommentInput, CreateSpaceInput, DocmostComment, DocmostPage,
@@ -72,8 +72,8 @@ impl DocmostMcpServer {
         annotations(
             title = "Move Docmost Page",
             read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = true,
+            destructive_hint = true,
+            idempotent_hint = false,
             open_world_hint = true
         )
     )]
@@ -91,12 +91,12 @@ impl DocmostMcpServer {
 
     #[tool(
         name = "move_page_to_space",
-        description = "Move a Docmost page (with its sub-pages) to a different space.",
+        description = "Move a Docmost page and accessible descendants to a different space. This can remove shares and change access.",
         annotations(
             title = "Move Docmost Page to Space",
             read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = true,
+            destructive_hint = true,
+            idempotent_hint = false,
             open_world_hint = true
         )
     )]
@@ -114,6 +114,13 @@ impl DocmostMcpServer {
             .get_page(&input.page_id)
             .await
             .map_err(internal_error)?;
+        if page.as_ref().and_then(|page| page.space_id.as_deref()) != Some(input.space_id.as_str())
+        {
+            return Err(ErrorData::internal_error(
+                "Move submitted, but the destination space could not be confirmed.",
+                None,
+            ));
+        }
         Ok(format_moved_to_space(
             page.as_ref(),
             &input.space_id,
@@ -159,6 +166,12 @@ impl DocmostMcpServer {
         &self,
         Parameters(input): Parameters<UpdateSpaceInput>,
     ) -> Result<String, ErrorData> {
+        if input.name.is_none() && input.slug.is_none() && input.description.is_none() {
+            return Err(ErrorData::invalid_params(
+                "Supply a name, slug or description.",
+                None,
+            ));
+        }
         let space = self
             .client
             .update_space(
@@ -187,13 +200,7 @@ impl DocmostMcpServer {
         &self,
         Parameters(input): Parameters<CreateCommentInput>,
     ) -> Result<String, ErrorData> {
-        if input.markdown.trim().is_empty() {
-            return Err(ErrorData::invalid_params(
-                "Comment markdown must not be empty.".to_string(),
-                None,
-            ));
-        }
-        let content = markdown_to_prosemirror(&input.markdown);
+        let content = comment_document(&input.markdown)?;
         let comment = self
             .client
             .create_comment(&input.page_id, &content)
@@ -217,14 +224,7 @@ impl DocmostMcpServer {
         &self,
         Parameters(input): Parameters<UpdateCommentInput>,
     ) -> Result<String, ErrorData> {
-        // Guard against silently wiping a comment's body with empty content.
-        if input.markdown.trim().is_empty() {
-            return Err(ErrorData::invalid_params(
-                "Comment markdown must not be empty.".to_string(),
-                None,
-            ));
-        }
-        let content = markdown_to_prosemirror(&input.markdown);
+        let content = comment_document(&input.markdown)?;
         let comment = self
             .client
             .update_comment(&input.comment_id, &content)
@@ -320,4 +320,41 @@ fn format_moved_to_space(page: Option<&DocmostPage>, space_id: &str, page_id: &s
         ),
     ]
     .join("\n")
+}
+
+fn comment_document(markdown: &str) -> Result<serde_json::Value, ErrorData> {
+    fn unsupported(node: &serde_json::Value) -> bool {
+        matches!(node["type"].as_str(), Some("image" | "table" | "taskList"))
+            || node["content"]
+                .as_array()
+                .is_some_and(|nodes| nodes.iter().any(unsupported))
+    }
+    let doc =
+        write_document(markdown).map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+    if unsupported(&doc) {
+        return Err(ErrorData::invalid_params(
+            "Comments do not support tables, task lists or images.",
+            None,
+        ));
+    }
+    Ok(doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::comment_document;
+
+    #[test]
+    fn comments_reject_empty_and_unsupported_content() {
+        for input in [
+            "",
+            "<!-- empty -->",
+            "- [x] Done",
+            "> ![alt](https://example.org/image.png)",
+            "| A | B |\n|---|---|\n| 1 | 2 |",
+        ] {
+            assert!(comment_document(input).is_err(), "{input}");
+        }
+        assert!(comment_document("**Hello** [User](user:abc)").is_ok());
+    }
 }

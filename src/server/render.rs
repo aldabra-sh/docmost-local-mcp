@@ -27,9 +27,8 @@ pub fn format_search_results(query: &str, results: &[DocmostSearchResult]) -> St
     }
 
     let mut lines = vec![format!("## Search Results for \"{query}\""), String::new()];
-    let total_results = results.len();
 
-    for (index, result) in results.iter().take(5).enumerate() {
+    for (index, result) in results.iter().enumerate() {
         let space_name = result
             .space
             .as_ref()
@@ -56,11 +55,7 @@ pub fn format_search_results(query: &str, results: &[DocmostSearchResult]) -> St
         lines.push(String::new());
     }
 
-    lines.push(format!(
-        "Showing {} of {} results.",
-        results.iter().take(5).count(),
-        total_results
-    ));
+    lines.push(format!("Returned {} results.", results.len()));
     lines.push("Use `get_page` with a slug ID to retrieve the full page.".to_string());
     lines.join("\n")
 }
@@ -71,7 +66,7 @@ pub fn format_page_list(title: &str, scope: &str, pages: &[DocmostPageListItem])
     }
 
     let mut lines = vec![format!("## {title}"), String::new()];
-    for (index, page) in pages.iter().take(10).enumerate() {
+    for (index, page) in pages.iter().enumerate() {
         let icon = page.icon.as_deref().unwrap_or("");
         let title = page.title.as_deref().unwrap_or("Untitled");
         if icon.is_empty() {
@@ -85,17 +80,12 @@ pub fn format_page_list(title: &str, scope: &str, pages: &[DocmostPageListItem])
             "- Parent Page ID: {}",
             format_optional_id(page.parent_page_id.as_deref())
         ));
-        lines.push(format!(
-            "- Has Children: {}",
-            page.has_children.unwrap_or(false)
-        ));
+        if let Some(has_children) = page.has_children {
+            lines.push(format!("- Has Children: {has_children}"));
+        }
         lines.push(String::new());
     }
-    lines.push(format!(
-        "Showing {} of {} pages.",
-        pages.iter().take(10).count(),
-        pages.len()
-    ));
+    lines.push(format!("Returned {} pages.", pages.len()));
     lines.join("\n")
 }
 
@@ -105,7 +95,7 @@ pub fn format_comments(page_id: &str, comments: &[DocmostComment]) -> String {
     }
 
     let mut lines = vec![format!("## Comments for Page `{page_id}`"), String::new()];
-    for (index, comment) in comments.iter().take(10).enumerate() {
+    for (index, comment) in comments.iter().enumerate() {
         let author = comment
             .creator
             .as_ref()
@@ -129,13 +119,13 @@ pub fn format_comments(page_id: &str, comments: &[DocmostComment]) -> String {
                 "No"
             }
         ));
+        if let Some(content) = &comment.content {
+            lines.push(String::new());
+            lines.push(crate::prosemirror::prosemirror_to_markdown(content));
+        }
         lines.push(String::new());
     }
-    lines.push(format!(
-        "Showing {} of {} comments.",
-        comments.iter().take(10).count(),
-        comments.len()
-    ));
+    lines.push(format!("Returned {} comments.", comments.len()));
     lines.join("\n")
 }
 
@@ -151,7 +141,7 @@ pub fn format_workspace_members(members: &[DocmostUser]) -> String {
         "| --- | --- | --- | --- |".to_string(),
     ];
 
-    for member in members.iter().take(20) {
+    for member in members {
         lines.push(format!(
             "| {} | {} | {} | {} |",
             member.name.as_deref().unwrap_or("Unknown"),
@@ -162,11 +152,7 @@ pub fn format_workspace_members(members: &[DocmostUser]) -> String {
     }
 
     lines.push(String::new());
-    lines.push(format!(
-        "Showing {} of {} members.",
-        members.iter().take(20).count(),
-        members.len()
-    ));
+    lines.push(format!("Returned {} members.", members.len()));
     lines.join("\n")
 }
 

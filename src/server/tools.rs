@@ -34,7 +34,12 @@ impl DocmostMcpServer {
         input: &SearchDocsInput,
     ) -> Result<Vec<DocmostSearchResult>, ErrorData> {
         self.client
-            .search_docs(&input.query, input.space_id.as_deref())
+            .search_window(
+                &input.query,
+                input.space_id.as_deref(),
+                Some(input.limit.unwrap_or(5)),
+                input.offset,
+            )
             .await
             .map_err(internal_error)
     }
@@ -209,7 +214,10 @@ impl DocmostMcpServer {
                     .map(|value| format!("`{value}`"))
                     .unwrap_or_else(|| "Unknown".to_string())
             ),
-            format!("Slug ID: `{}`", input.slug_id),
+            format!(
+                "Slug ID: `{}`",
+                page.slug_id.as_deref().unwrap_or(&input.slug_id)
+            ),
             format!(
                 "Author: {}",
                 page.creator
@@ -238,13 +246,20 @@ impl DocmostMcpServer {
     ) -> Result<String, ErrorData> {
         let pages = self
             .client
-            .list_pages(&input.space_id, input.limit, input.cursor.as_deref())
+            .list_pages_batch(
+                &input.space_id,
+                Some(input.limit.unwrap_or(10)),
+                input.cursor.as_deref(),
+            )
             .await
             .map_err(internal_error)?;
-        Ok(format_page_list(
-            "Recent Pages",
-            &format!("space `{}`", input.space_id),
-            &pages,
+        Ok(with_cursor(
+            format_page_list(
+                "Recent Pages",
+                &format!("space `{}`", input.space_id),
+                &pages.items,
+            ),
+            pages.next_cursor,
         ))
     }
 
@@ -259,13 +274,20 @@ impl DocmostMcpServer {
     ) -> Result<String, ErrorData> {
         let pages = self
             .client
-            .list_child_pages(&input.page_id, input.limit, input.cursor.as_deref())
+            .list_child_pages_batch(
+                &input.page_id,
+                Some(input.limit.unwrap_or(10)),
+                input.cursor.as_deref(),
+            )
             .await
             .map_err(internal_error)?;
-        Ok(format_page_list(
-            "Child Pages",
-            &format!("page `{}`", input.page_id),
-            &pages,
+        Ok(with_cursor(
+            format_page_list(
+                "Child Pages",
+                &format!("page `{}`", input.page_id),
+                &pages.items,
+            ),
+            pages.next_cursor,
         ))
     }
 
@@ -280,10 +302,17 @@ impl DocmostMcpServer {
     ) -> Result<String, ErrorData> {
         let comments = self
             .client
-            .get_comments(&input.page_id, input.limit, input.cursor.as_deref())
+            .get_comments_batch(
+                &input.page_id,
+                Some(input.limit.unwrap_or(10)),
+                input.cursor.as_deref(),
+            )
             .await
             .map_err(internal_error)?;
-        Ok(format_comments(&input.page_id, &comments))
+        Ok(with_cursor(
+            format_comments(&input.page_id, &comments.items),
+            comments.next_cursor,
+        ))
     }
 
     #[tool(
@@ -297,7 +326,7 @@ impl DocmostMcpServer {
     ) -> Result<String, ErrorData> {
         let members = self
             .client
-            .list_workspace_members(
+            .list_workspace_members_batch(
                 input.limit,
                 input.cursor.as_deref(),
                 input.query.as_deref(),
@@ -305,7 +334,10 @@ impl DocmostMcpServer {
             )
             .await
             .map_err(internal_error)?;
-        Ok(format_workspace_members(&members))
+        Ok(with_cursor(
+            format_workspace_members(&members.items),
+            members.next_cursor,
+        ))
     }
 
     #[tool(
@@ -325,4 +357,11 @@ impl DocmostMcpServer {
 
         Ok(format_current_user(&response))
     }
+}
+
+fn with_cursor(mut text: String, cursor: Option<String>) -> String {
+    if let Some(cursor) = cursor {
+        text.push_str(&format!("\n\nNext cursor: `{cursor}`"));
+    }
+    text
 }
