@@ -254,3 +254,24 @@ fn payload_segment(exp: i64) -> String {
         .unwrap(),
     )
 }
+
+#[tokio::test]
+async fn login_requires_the_configured_instance() -> Result<()> {
+    let temp = TempDir::new()?;
+    let auth = AuthManager::new(
+        StartupConfig {
+            base_url: Some("https://work.example.com".into()),
+        },
+        Some(temp.path().to_path_buf()),
+    )?;
+    let error = auth
+        .login(LoginInput {
+            base_url: "https://personal.example.com".into(),
+            email: "tester@example.com".into(),
+            password: "fixture".into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("configured Docmost URL"));
+    Ok(())
+}

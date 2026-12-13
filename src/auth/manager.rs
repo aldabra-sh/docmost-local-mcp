@@ -40,10 +40,21 @@ pub struct AuthManager {
 
 impl AuthManager {
     pub fn new(options: StartupConfig, base_dir: Option<PathBuf>) -> Result<Self> {
+        let configured_base_url = options.base_url.as_deref().map(normalize_base_url);
+        let base_dir = match (base_dir, configured_base_url.as_deref()) {
+            (None, Some(url)) => Some(StateStore::instance_dir(
+                &dirs::home_dir().context("Unable to determine home directory")?,
+                url,
+            )),
+            (dir, _) => dir,
+        };
         Ok(Self {
-            configured_base_url: options.base_url.as_deref().map(normalize_base_url),
+            configured_base_url,
             store: Arc::new(StateStore::new(base_dir)?),
-            http: Client::builder().build()?,
+            http: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(30))
+                .build()?,
         })
     }
 
@@ -85,16 +96,21 @@ impl AuthManager {
 
     pub async fn reauthenticate(&self) -> Result<AuthenticatedSession> {
         let config = self.store.read_config().await?;
-        let credentials = self.store.read_credentials().await?;
         let preferred_base_url = self
             .get_preferred_base_url(config.as_ref())
             .map(ToOwned::to_owned);
         let has_config = config.is_some();
+        let credentials = match &config {
+            Some(config) if preferred_base_url.as_deref() == Some(&config.base_url) => self
+                .store
+                .read_credentials()
+                .await?
+                .filter(|value| value.email == config.email),
+            _ => None,
+        };
         let has_credentials = credentials.is_some();
 
-        if let (Some(base_url), Some(credentials)) =
-            (preferred_base_url.as_deref(), credentials.clone())
-        {
+        if let (Some(base_url), Some(credentials)) = (preferred_base_url.as_deref(), credentials) {
             debug_log(
                 "auth",
                 "Reauthenticating with saved credentials",
@@ -126,6 +142,12 @@ impl AuthManager {
 
     pub async fn login(&self, input: LoginInput) -> Result<AuthenticatedSession> {
         let base_url = normalize_base_url(&input.base_url);
+        anyhow::ensure!(
+            self.configured_base_url
+                .as_ref()
+                .is_none_or(|url| url == &base_url),
+            "Sign in to the configured Docmost URL."
+        );
         debug_log(
             "auth",
             "Starting Docmost login",
@@ -162,9 +184,18 @@ impl AuthManager {
             ));
         }
 
-        let token = read_auth_token_from_headers(response.headers()).ok_or_else(|| {
-            anyhow!("Docmost login succeeded but no authToken cookie was returned.")
-        })?;
+        let Some(token) = read_auth_token_from_headers(response.headers()) else {
+            let data = response
+                .json::<serde_json::Value>()
+                .await
+                .unwrap_or_default();
+            if data["data"]["userHasMfa"] == true || data["data"]["requiresMfaSetup"] == true {
+                anyhow::bail!(
+                    "This workspace requires MFA. The local email/password sign-in flow does not support MFA."
+                );
+            }
+            anyhow::bail!("Docmost login did not return an authToken cookie.");
+        };
         let expires_at = get_jwt_expiry_iso(&token);
         let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 

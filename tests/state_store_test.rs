@@ -96,3 +96,17 @@ async fn clears_saved_session_without_touching_credentials() {
         })
     );
 }
+
+#[test]
+fn configured_instances_have_distinct_normalized_profiles() {
+    let home = TempDir::new().unwrap();
+    let dir = |url| StateStore::instance_dir(home.path(), url);
+    assert_eq!(
+        dir("https://work.example.com/"),
+        dir("https://work.example.com")
+    );
+    assert_ne!(
+        dir("https://work.example.com"),
+        dir("https://personal.example.com")
+    );
+}

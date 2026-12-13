@@ -1,9 +1,14 @@
+#[cfg(feature = "native-webview")]
 use std::{env, process::Stdio};
 
 use anyhow::{Context, Result};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
+#[cfg(feature = "native-webview")]
+use tokio::process::Command;
 
-use crate::{debug::debug_log, types::AuthWindowSession};
+#[cfg(feature = "native-webview")]
+use crate::debug::debug_log;
+use crate::types::AuthWindowSession;
 
 const EXIT_SUCCESS: i32 = 0;
 const EXIT_CANCELLED: i32 = 2;
@@ -108,9 +113,9 @@ pub async fn run_auth_window(
     #[cfg(not(feature = "native-webview"))]
     {
         let _ = (url, success_url, title, width, height);
-        return Err(anyhow::anyhow!(
+        Err(anyhow::anyhow!(
             "This binary was built without the native-webview feature."
-        ));
+        ))
     }
 
     #[cfg(feature = "native-webview")]

@@ -185,11 +185,7 @@ async fn login(State(state): State<AppState>) -> impl IntoResponse {
     Html(render_login_html(&state.defaults))
 }
 
-async fn success(State(state): State<AppState>) -> impl IntoResponse {
-    let shared = state.shared.clone();
-    tokio::spawn(async move {
-        let _ = finish(shared, Ok(())).await;
-    });
+async fn success() -> impl IntoResponse {
     Html(render_success_html())
 }
 

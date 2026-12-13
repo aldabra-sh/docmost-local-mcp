@@ -3,10 +3,11 @@ use anyhow::{Context, Result, anyhow};
 use crate::types::StoredCredentials;
 
 const KEYRING_SERVICE: &str = "docmost-local-mcp";
-const KEYRING_USERNAME: &str = "credentials";
 
 #[derive(Debug, Clone, Default)]
-pub struct KeyringStore;
+pub struct KeyringStore {
+    pub(crate) account: String,
+}
 
 impl KeyringStore {
     pub fn read_credentials(&self) -> Result<Option<StoredCredentials>> {
@@ -14,7 +15,7 @@ impl KeyringStore {
             return Ok(None);
         }
 
-        let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USERNAME)
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &self.account)
             .context("Failed to initialize keyring entry")?;
 
         match entry.get_password() {
@@ -34,7 +35,7 @@ impl KeyringStore {
             return Ok(false);
         }
 
-        let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USERNAME)
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &self.account)
             .context("Failed to initialize keyring entry")?;
         let value = serde_json::to_string(credentials)
             .context("Failed to encode credentials for keyring")?;

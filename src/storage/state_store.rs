@@ -7,6 +7,7 @@ use aes_gcm::{
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 use tokio::fs;
 
 use crate::{
@@ -34,6 +35,14 @@ struct EncryptedPayload {
 }
 
 impl StateStore {
+    /// Separate configured personal and work instances, including their keyring entries.
+    pub fn instance_dir(home: &Path, url: &str) -> PathBuf {
+        let key = Sha256::digest(crate::startup_config::normalize_base_url(url));
+        home.join(DEFAULT_DIRNAME)
+            .join("instances")
+            .join(format!("{key:x}"))
+    }
+
     pub fn new(base_dir: Option<PathBuf>) -> Result<Self> {
         let base_dir = match base_dir {
             Some(base_dir) => base_dir,
@@ -47,8 +56,13 @@ impl StateStore {
             session_path: base_dir.join("session.json"),
             credentials_path: base_dir.join("credentials.enc.json"),
             key_path: base_dir.join("credentials.key"),
+            keyring: KeyringStore {
+                account: format!(
+                    "credentials-{:x}",
+                    Sha256::digest(base_dir.as_os_str().as_encoded_bytes())
+                ),
+            },
             base_dir,
-            keyring: KeyringStore,
         })
     }
 
@@ -215,6 +229,10 @@ fn decrypt_string(payload: &EncryptedPayload, key: &[u8]) -> Result<String> {
         .decode(&payload.ciphertext)
         .context("Failed to decode ciphertext")?;
 
+    anyhow::ensure!(
+        iv.len() == 12 && tag.len() == 16,
+        "Invalid encrypted credential metadata"
+    );
     let mut combined = ciphertext;
     combined.extend_from_slice(&tag);
     let plaintext = cipher
