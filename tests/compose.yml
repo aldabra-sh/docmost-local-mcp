@@ -1,0 +1,28 @@
+services:
+  docmost:
+    image: docmost/docmost:${DOCMOST_TEST_VERSION:-0.98.1}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      APP_URL: http://localhost:3000
+      APP_SECRET: ${DOCMOST_TEST_SECRET:?Use tests/live.sh}
+      DATABASE_URL: postgresql://docmost:disposable@db:5432/docmost
+      REDIS_URL: redis://redis:6379
+      DISABLE_TELEMETRY: "true"
+    ports:
+      - "127.0.0.1::3000"
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: docmost
+      POSTGRES_PASSWORD: disposable
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "docmost"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:8

@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -29,6 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            libdbus-1-dev \
             pkg-config \
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
@@ -39,22 +40,31 @@ jobs:
         run: cargo fmt --check
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
       - name: Run tests
-        run: cargo test
+        run: cargo test --locked
+
+      - name: Check headless builds
+        run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+
+      - name: Test all tools on disposable Docmost servers
+        run: |
+          for version in 0.25.3 0.70.0 0.98.1; do
+            DOCMOST_TEST_VERSION="$version" tests/live.sh
+          done
 
   launcher-smoke:
     name: Launcher Smoke Test
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Create mock binary
         run: |
@@ -94,7 +104,7 @@ jobs:
             runner: windows-2025
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -107,6 +117,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            libdbus-1-dev \
             pkg-config \
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
@@ -114,4 +125,4 @@ jobs:
             libjavascriptcoregtk-4.1-dev
 
       - name: Build Rust binary
-        run: cargo build --release
+        run: cargo build --locked --release

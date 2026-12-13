@@ -1,12 +1,12 @@
 # Contributing
 
-Thanks for contributing to `@wisflux/docmost-local-mcp`.
+Thanks for contributing to `aldabra-sh/docmost-local-mcp`.
 
 This document covers local setup, native-webview prerequisites, release packaging, and maintainer-facing workflow details that are intentionally kept out of the public `README.md`.
 
 ## Prerequisites
 
-- Node.js 18 or newer for npm packaging and launcher validation
+- Node.js 24 for npm packaging and launcher validation
 - Rust toolchain (`cargo`, `rustc`)
 - A reachable Docmost instance for manual auth testing
 
@@ -91,7 +91,8 @@ To test first-time auth without touching your real saved state, run the MCP serv
 
 ```bash
 TMP_HOME="$(mktemp -d /tmp/docmost-local-mcp-test.XXXXXX)"
-HOME="$TMP_HOME" cargo run -- --base-url=https://docs.example.com
+cargo build --locked
+HOME="$TMP_HOME" DOCMOST_DISABLE_KEYRING=1 ./target/debug/docmost-local-mcp --base-url=https://docs.example.com
 ```
 
 This forces the package to create a fresh `~/.docmost-local-mcp/` under the temporary home directory.
@@ -102,7 +103,7 @@ Ubuntu builds require:
 
 ```bash
 sudo apt-get install -y \
-  pkg-config \
+  libdbus-1-dev pkg-config \
   libgtk-3-dev \
   libwebkit2gtk-4.1-dev \
   libsoup-3.0-dev \
@@ -128,43 +129,12 @@ If Linux native-webview builds fail locally or in CI, check these first.
   - `windows-11-arm`
   - `windows-2025`
 
-## Making `npx @wisflux/docmost-local-mcp` work
+## Live integration
 
-The command works once the npm package is published and a matching GitHub Release exists with platform binaries. To publish a release:
+Run `tests/live.sh` with Docker Compose, curl, OpenSSL and Rust installed. The script creates an isolated Docmost instance with a random local port and removes its containers and volumes on exit. Use `DOCMOST_TEST_VERSION=0.25.3 tests/live.sh` to exercise the legacy importer. The default version and test matrix are documented in [compatibility.md](docs/compatibility.md).
 
-1. Commit any changes and ensure CI passes on `main`.
-2. Create and push a version tag (version is taken from the tag; e.g. `v0.2.0` → published as `0.2.0`):
+## Releases
 
-   ```bash
-   git tag v0.2.0
-   git push origin v0.2.0
-   ```
+Keep mirrored tags and assets intact. For a new release, update the crate and launcher versions and lockfile, run CI, and push a matching new `vX.Y.Z` tag to the fork. The release workflow builds six desktop binaries and two Linux headless binaries. Verify that Actions is enabled on the fork first.
 
-3. The **Release** workflow will:
-   - Build binaries for all 6 platforms
-   - Create a GitHub Release with each binary as a downloadable asset
-   - Publish the single `@wisflux/docmost-local-mcp` package to npm
-
-4. When a user runs `npx -y @wisflux/docmost-local-mcp`, the `postinstall` script downloads the correct platform binary from the GitHub Release.
-
-## Trusted Publishing
-
-This project is set up for npm trusted publishing via GitHub Actions OIDC.
-
-Before automated publishing works:
-
-1. Open the npm package settings for `@wisflux/docmost-local-mcp`
-2. Enable **Trusted publishing**
-3. Choose **GitHub Actions**
-4. Set the workflow filename to `release.yml`
-
-No long-lived `NPM_TOKEN` secret is needed when this is configured.
-
-## Packaging Model
-
-This project publishes a single npm package (`@wisflux/docmost-local-mcp`) containing:
-
-- `cli.js`: thin Node launcher that executes the platform binary
-- `postinstall.js`: downloads the correct platform binary from GitHub Releases on install
-
-Platform binaries are hosted as GitHub Release assets named `docmost-local-mcp-{platform}-{arch}` (e.g. `docmost-local-mcp-darwin-arm64`, `docmost-local-mcp-win32-x64.exe`).
+npm publishing is opt-in. Confirm ownership of the scope in `npm/launcher/package.json` and configure trusted publishing for this repository and `release.yml` before setting the repository variable `PUBLISH_NPM=true`. A package name in the manifest does not imply a published package. The launcher fetches the matching tag from the Aldabra fork.

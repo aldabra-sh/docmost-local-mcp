@@ -5,11 +5,6 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      publish:
-        description: "Publish the package to npm"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -42,7 +37,7 @@ jobs:
             binary_name: docmost-local-mcp.exe
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -55,6 +50,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            libdbus-1-dev \
             pkg-config \
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
@@ -62,35 +58,36 @@ jobs:
             libjavascriptcoregtk-4.1-dev
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --locked --release
 
       - name: Rename binary for upload
         shell: bash
         run: |
           ext=""
-          if [[ "${{ matrix.target.binary_name }}" == *.exe ]]; then ext=".exe"; fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
           cp "target/release/${{ matrix.target.binary_name }}" "docmost-local-mcp-${{ matrix.target.id }}${ext}"
 
       - name: Build headless binary for containers (Linux only)
         if: runner.os == 'Linux'
         run: |
-          cargo build --release --no-default-features
+          cargo build --locked --release --no-default-features
           cp "target/release/${{ matrix.target.binary_name }}" "docmost-local-mcp-${{ matrix.target.id }}-headless"
 
       - name: Upload binary artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target.id }}
           path: docmost-local-mcp-${{ matrix.target.id }}*
           if-no-files-found: error
 
   release:
+    if: startsWith(github.ref, 'refs/tags/v')
     name: Create GitHub Release
     runs-on: ubuntu-24.04
     needs: build-binaries
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -99,6 +96,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            libdbus-1-dev \
             pkg-config \
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
@@ -106,10 +104,10 @@ jobs:
             libjavascriptcoregtk-4.1-dev
 
       - name: Run Rust tests
-        run: cargo test
+        run: cargo test --locked
 
       - name: Download all binary artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           pattern: binary-*
           path: release-binaries
@@ -119,8 +117,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" \
-            --title "${{ github.ref_name }}" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "$GITHUB_REF_NAME" \
             --generate-notes \
             release-binaries/*
 
@@ -128,16 +126,17 @@ jobs:
     name: Publish to npm
     runs-on: ubuntu-24.04
     needs: release
-    if: github.event_name == 'push' || inputs.publish
+    # Requires ownership of the npm scope and configured trusted publishing.
+    if: vars.PUBLISH_NPM == 'true'
     permissions:
       contents: read
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -149,11 +148,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ "$VERSION" = "$GITHUB_REF_NAME" ]; then
-            VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
-          fi
-
+          export VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p release-package
           cp npm/launcher/cli.js release-package/
           cp npm/launcher/postinstall.js release-package/
@@ -168,8 +163,6 @@ jobs:
             pkg.files = ['cli.js', 'postinstall.js', 'README.md', 'LICENSE'];
             fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
           "
-        env:
-          VERSION: ${{ github.ref_name }}
 
       - name: Publish to npm
         run: cd release-package && npm publish --access public --provenance

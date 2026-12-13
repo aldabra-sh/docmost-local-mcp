@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 
-import { createWriteStream, chmodSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { createWriteStream, chmodSync, mkdirSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { get } from "node:https";
+import { pipeline } from "node:stream/promises";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const REPO = "wisflux/docmost-local-mcp";
+const REPO = "aldabra-sh/docmost-local-mcp";
 
 const PLATFORM_MAP = {
   "darwin-arm64": "docmost-local-mcp",
@@ -23,7 +24,7 @@ const binaryName = PLATFORM_MAP[targetKey];
 
 if (!binaryName) {
   console.warn(
-    `@wisflux/docmost-local-mcp: unsupported platform ${process.platform}-${process.arch}, skipping binary download`,
+    `@aldabra-sh/docmost-local-mcp: unsupported platform ${process.platform}-${process.arch}, skipping binary download`,
   );
   process.exit(0);
 }
@@ -48,19 +49,20 @@ mkdirSync(binDir, { recursive: true });
 
 function download(url, dest, redirects = 0) {
   if (redirects > 5) {
-    console.error("@wisflux/docmost-local-mcp: too many redirects downloading binary");
+    console.error("@aldabra-sh/docmost-local-mcp: too many redirects downloading binary");
     process.exit(1);
   }
 
-  get(url, (res) => {
+  get(url, async (res) => {
     if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+      res.resume();
       download(res.headers.location, dest, redirects + 1);
       return;
     }
 
     if (res.statusCode !== 200) {
       console.error(
-        `@wisflux/docmost-local-mcp: failed to download binary (HTTP ${res.statusCode})`,
+        `@aldabra-sh/docmost-local-mcp: failed to download binary (HTTP ${res.statusCode})`,
       );
       console.error(`  URL: ${url}`);
       console.error(
@@ -70,20 +72,18 @@ function download(url, dest, redirects = 0) {
       process.exit(1);
     }
 
-    const file = createWriteStream(dest);
-    res.pipe(file);
-    file.on("finish", () => {
-      file.close();
-      if (process.platform !== "win32") {
-        chmodSync(dest, 0o755);
-      }
-    });
-    file.on("error", (err) => {
-      console.error(`@wisflux/docmost-local-mcp: failed to write binary: ${err.message}`);
-      process.exit(1);
-    });
+    const temp = `${dest}.${process.pid}.tmp`;
+    try {
+      await pipeline(res, createWriteStream(temp, { flags: "wx" }));
+      if (process.platform !== "win32") chmodSync(temp, 0o755);
+      renameSync(temp, dest);
+    } catch (err) {
+      rmSync(temp, { force: true });
+      console.error(`Failed to install Docmost binary: ${err.message}`);
+      process.exitCode = 1;
+    }
   }).on("error", (err) => {
-    console.error(`@wisflux/docmost-local-mcp: download error: ${err.message}`);
+    console.error(`@aldabra-sh/docmost-local-mcp: download error: ${err.message}`);
     process.exit(1);
   });
 }

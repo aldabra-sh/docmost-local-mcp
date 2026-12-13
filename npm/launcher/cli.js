@@ -12,10 +12,8 @@ const binaryPath = join(__dirname, "bin", `docmost-local-mcp${ext}`);
 
 if (!existsSync(binaryPath)) {
   console.error(
-    "@wisflux/docmost-local-mcp: binary not found. Try reinstalling the package:\n" +
-    "  npm install @wisflux/docmost-local-mcp\n" +
-    "or run directly with npx:\n" +
-    "  npx -y @wisflux/docmost-local-mcp",
+    "Docmost binary missing. Run node postinstall.js in npm/launcher or build from source: " +
+    "https://github.com/aldabra-sh/docmost-local-mcp",
   );
   process.exit(1);
 }

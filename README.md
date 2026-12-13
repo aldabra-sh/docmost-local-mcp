@@ -1,31 +1,15 @@
-# @wisflux/docmost-local-mcp
+# Docmost Local MCP
 
-[![npm version](https://img.shields.io/npm/v/@wisflux/docmost-local-mcp.svg)](https://www.npmjs.com/package/@wisflux/docmost-local-mcp)
-[![npm downloads](https://img.shields.io/npm/dm/@wisflux/docmost-local-mcp.svg)](https://www.npmjs.com/package/@wisflux/docmost-local-mcp)
-[![license](https://img.shields.io/npm/l/@wisflux/docmost-local-mcp.svg)](./LICENSE)
+Aldabra maintains this fork of [Wisflux’s Docmost Local MCP](https://github.com/wisflux/docmost-local-mcp) for self-hosted Docmost. It exposes 20 read and write tools over stdio. You can use them from any MCP client that supports local processes.
 
-MCP server for [Docmost](https://docmost.com/) that is built for self-hosted instances, especially deployments that do not have an enterprise license but still want reliable MCP access from local IDEs and AI tools.
+**Build from `main` for the changes in this fork.** The [archived releases through v0.9.2](https://github.com/aldabra-sh/docmost-local-mcp/releases) contain the original upstream binaries. The upstream npm package still uses Wisflux’s builds.
 
-The package is launched with `npx`, while the actual server is a Rust binary downloaded from GitHub Releases during install. That binary handles stdio MCP traffic, local authentication UX, session storage, and Docmost API access.
-
-> The main reason this project exists: bring MCP access to self-hosted Docmost setups without making an enterprise license a prerequisite.
-
-## Why This Project
-
-Many MCP integrations are designed around hosted or enterprise assumptions. This project is intentionally optimized for self-hosted Docmost:
-
-- Works against your own Docmost base URL
-- Uses Docmost email/password authentication
-- Stores session state locally for reuse
-- Opens a local auth flow instead of requiring a separate hosted control plane
-- Ships as a simple `npx` entrypoint for easy IDE integration
-
-If you run your own Docmost and want it available inside Cursor, Claude Desktop, or another MCP client, this package is the straightforward path.
+See the [endpoint review and live test coverage](docs/compatibility.md).
 
 ## Highlights
 
 - Strong fit for self-hosted Docmost instances without enterprise licensing
-- Rust server core with a small Node launcher for predictable local installs
+- Rust binary with an optional Node launcher
 - Native auth window on supported platforms, with browser fallback
 - Explicit Docmost instance selection via startup config
 - Session reuse with JWT expiry checks and automatic re-login
@@ -55,24 +39,13 @@ If you run your own Docmost and want it available inside Cursor, Claude Desktop,
 - `create_comment`: add a page-level comment to a page from Markdown
 - `update_comment`: replace an existing comment's body with new Markdown
 
-## Roadmap
-
-All planned read and write tools are now implemented. `create_comment` adds
-page-level comments; comments anchored to a specific text selection (inline
-comments) require the collaborative editor's cursor positions and are out of
-scope for this REST-based server.
-
 ## Compatibility
 
-Targets Docmost from roughly the last year of releases (**v0.22+**); older
-servers work best-effort. The server detects the Docmost version (via
-`POST /api/version`) once per session and adapts where behaviour differs:
+The live suite checks Docmost **0.25.3**, **0.70.0** and **0.98.1**. The client checks `POST /api/version` when a write depends on the server version.
 
-- **Page body edits:** `update_page` can only change an existing page's **body**
-  on Docmost **v0.70.0+**. On older servers the body lives in the collaborative
-  editor and a REST body update is ignored — `update_page` says so explicitly and
-  suggests `create_page` (which persists bodies on every version via the import
-  endpoint). Title updates work everywhere.
+- On 0.70.0 and newer, you can create nested Markdown pages and replace an existing page body.
+- On 0.25.3, a Markdown import creates a page at the space root. Use `move_page` to nest it. Existing pages support title changes only.
+- If version detection fails, the client uses import for creation and warns about unconfirmed body updates.
 
 ## Content support
 
@@ -84,41 +57,34 @@ tables, task lists, or images.
 **Mentions (@tagging):** in any Markdown body, a link with a `user:` or `page:`
 URL becomes a mention — `[Display Name](user:USER_UUID)` tags a user (find the
 UUID with `list_workspace_members`) and `[Page Title](page:PAGE_UUID)` links a
-page. Tagged users are notified by Docmost.
+page. Docmost controls notification delivery.
 
 Attaching uploaded files/images (as opposed to referencing an image URL) is not
 supported.
 
-## Requirements
+## Quick start
 
-- Node.js 18 or newer for `npx`
-- A reachable Docmost instance
-- Email/password authentication enabled in that Docmost instance
-
-## Quick Start
-
-Run the server directly with `npx`:
+Install stable Rust and the [platform build dependencies](CONTRIBUTING.md#linux-build-dependencies). Then run
 
 ```bash
-npx -y @wisflux/docmost-local-mcp --base-url=https://docs.example.com
+git clone https://github.com/aldabra-sh/docmost-local-mcp.git
+cd docmost-local-mcp
+cargo build --release --locked
+./target/release/docmost-local-mcp --base-url=https://docs.example.com
 ```
 
-You can also provide the base URL with an environment variable:
-
-```bash
-DOCMOST_BASE_URL=https://docs.example.com npx -y @wisflux/docmost-local-mcp
-```
+The process waits for an MCP client on stdin. You can set `DOCMOST_BASE_URL` instead of passing the flag. Use a Docmost account with email/password sign-in. MFA challenges and SSO-only login are unsupported.
 
 ## MCP Client Configuration
 
-Most MCP clients launch the server directly with `npx`. Add this to your client's MCP config, replacing the base URL with your own Docmost instance:
+Replace the executable path and URL in this client configuration.
 
 ```json
 {
   "mcpServers": {
     "docmost": {
-      "command": "npx",
-      "args": ["-y", "@wisflux/docmost-local-mcp", "--base-url=https://docs.example.com"]
+      "command": "/absolute/path/to/docmost-local-mcp/target/release/docmost-local-mcp",
+      "args": ["--base-url=https://docs.example.com"]
     }
   }
 }
@@ -131,7 +97,7 @@ Where that config lives, per client:
 - **Claude Code** — one command, no file editing:
 
   ```bash
-  claude mcp add docmost -- npx -y @wisflux/docmost-local-mcp --base-url=https://docs.example.com
+  claude mcp add docmost -- /absolute/path/to/docmost-local-mcp/target/release/docmost-local-mcp --base-url=https://docs.example.com
   ```
 
 - **VS Code (GitHub Copilot)** — `.vscode/mcp.json`, using a top-level `servers` key instead of `mcpServers`:
@@ -140,8 +106,8 @@ Where that config lives, per client:
   {
     "servers": {
       "docmost": {
-        "command": "npx",
-        "args": ["-y", "@wisflux/docmost-local-mcp", "--base-url=https://docs.example.com"]
+        "command": "/absolute/path/to/docmost-local-mcp/target/release/docmost-local-mcp",
+        "args": ["--base-url=https://docs.example.com"]
       }
     }
   }
@@ -171,20 +137,9 @@ Once connected, ask your AI client things like:
 
 ## Local State And Credential Storage
 
-The server stores local state in:
+Configured URLs use separate directories under `~/.docmost-local-mcp/instances/` and separate keyring entries. This keeps work and personal logins independent. Expect to sign in once per URL after upgrading from an upstream build. Without a configured URL the client uses the original `~/.docmost-local-mcp/` directory.
 
-```text
-~/.docmost-local-mcp/
-```
-
-Files used there:
-
-- `config.json`: last base URL and email
-- `session.json`: saved auth token and expiry
-
-Credentials are stored in the OS keychain when available, which is the preferred path on supported platforms.
-
-If secure OS credential storage is unavailable, the server falls back to encrypted local credential storage so it can still support login reuse without writing plain-text credentials. That fallback is intentionally secondary to keychain-backed storage.
+Each directory contains account metadata in `config.json` and a session token in `session.json`. The server prefers macOS Keychain, Windows Credential Manager or Linux Secret Service for the password. If unavailable or disabled with `DOCMOST_DISABLE_KEYRING=1`, it uses an encrypted file with a local key in the same directory. Keep this directory private.
 
 ## Platform Notes
 
@@ -202,6 +157,8 @@ Important caveats:
 
 ## Tool Reference
 
+For pages, child pages, comments and members, pass the returned **Next cursor** as `cursor` on the next call with the same filters. The `limit` range is 1–100. The client requests 10 pages or comments by default. Docmost defaults to 20 members. `list_spaces` follows all cursors automatically.
+
 ### `list_spaces`
 
 Returns Docmost space names, slugs, and IDs.
@@ -210,14 +167,18 @@ Returns Docmost space names, slugs, and IDs.
 
 Inputs:
 
-- `query`: required search text
+- `query`: required search text (up to 200 characters on 0.98.1)
+- `limit`: 1–100 results (default 5)
+- `offset`: 0–200 matches to skip on servers supporting search pagination
 - `space_id`: optional Docmost space ID
 
 ### `search_pages`
 
 Inputs:
 
-- `query`: required search text
+- `query`: required search text (up to 200 characters on 0.98.1)
+- `limit`: 1–100 results (default 5)
+- `offset`: 0–200 matches to skip on servers supporting search pagination
 - `space_id`: optional Docmost space ID
 
 This is a backward-compatible alias for page search. `search_docs` remains available.
@@ -265,7 +226,7 @@ Inputs:
 - `limit`: optional member count limit
 - `cursor`: optional pagination cursor
 - `query`: optional member search text
-- `admin_view`: optional admin visibility flag
+- `admin_view`: legacy request flag. Docmost 0.98.1 determines visibility from the signed-in user’s permissions.
 
 ### `get_current_user`
 
@@ -280,12 +241,7 @@ Inputs:
 - `space_id`: required Docmost space ID (UUID) to create the page in
 - `title`: required page title
 - `markdown`: optional page body as Markdown
-- `parent_page_id`: optional parent page ID to nest under (title-only pages only)
-
-When `markdown` is provided, the page body is sent through Docmost's **import** endpoint
-(`POST /api/pages/import`), which is the only mechanism that reliably persists page body
-content across Docmost versions (including older self-hosted servers). Pages created with
-a body land at the space root — `parent_page_id` is honored only for title-only pages.
+- `parent_page_id`: optional parent in the same space. With a Markdown body, nesting requires Docmost 0.70.0 or newer.
 
 ### `update_page`
 
